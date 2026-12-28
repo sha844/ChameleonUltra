@@ -83,6 +83,7 @@ static const uint8_t full_trailer_fe[FDXB_DATA_SIZE] = {
 };
 
 #define TAGS (6)
+#define SWING_CYCLES (512)
 static const uint8_t *const tags[TAGS] = {tag, tag_trailer_01, tag_trailer_5a, zero, full, full_trailer_fe};
 
 /* Ten zeros, a one, then each byte, top bit first, followed by a one. */
@@ -120,6 +121,8 @@ typedef struct {
     int16_t noise;          /* each sample gets up to twice this added or taken off */
     uint8_t burst_blocks;   /* in each buffer, this many stretches of 64 samples */
     int16_t burst;          /* get up to this much added or taken off each sample */
+    int16_t swing;          /* in one buffer of three, SWING_CYCLES samples go up or */
+                            /* down by this instead, at random every 16 of them */
     int16_t wander;         /* the base goes up and down by this much, */
     uint16_t wander_period; /* once in so many carrier cycles */
     uint8_t lost;           /* samples lost at each change of buffer */
@@ -206,6 +209,17 @@ static void line_buffer_of(line_t *line, bool silent) {
         uint16_t at = (uint16_t)(ADC_GUARD + line_random(line) % (uint32_t)(line->buffer - ADC_GUARD - 64));
         for (uint16_t i = at; i < at + 64; i++) {
             samples[i] = (int16_t)(samples[i] + line_random_in(line, line->burst));
+        }
+    }
+
+    if (line->swing != 0 && line_random(line) % 3 == 0) {
+        uint16_t at = (uint16_t)(ADC_GUARD + line_random(line) % (uint32_t)(line->buffer - ADC_GUARD - SWING_CYCLES));
+        bool up = false;
+        for (uint16_t i = 0; i < SWING_CYCLES; i++) {
+            if (i % 16 == 0) {
+                up = line_random(line) & 1;
+            }
+            samples[at + i] = (int16_t)(line->base + (up ? line->swing : -line->swing));
         }
     }
 
@@ -406,6 +420,22 @@ static void test_strong_tag_in_noise(void) {
     line_send(line, SCAN_BUFFERS);
     assert(line_reported(line, full_trailer_fe));
     assert(line->reported_after == FILLED_AFTER);
+}
+
+/*
+ * An advertising packet can swing the samples further than a strong tag does,
+ * but by less than twice as much. Its blocks are left out as well.
+ */
+static void test_strong_tag_with_disturbed_blocks(void) {
+    for (uint32_t seed = 1; seed <= 40; seed++) {
+        const uint8_t *data = tags[seed % TAGS];
+        line_t *line = line_start_at(data, 3500, seed & 1, 61 * seed, 0);
+        line->noise = 40;
+        line->swing = 7000;
+        line->random = seed;
+        line_send(line, SCAN_BUFFERS);
+        assert(line_reported(line, data));
+    }
 }
 
 /* Noise alone is no tag. */
@@ -705,6 +735,7 @@ int main(void) {
     test_slow_changes_are_taken_out();
     test_disturbed_blocks_are_left_out();
     test_strong_tag_in_noise();
+    test_strong_tag_with_disturbed_blocks();
     test_noise_is_no_tag();
     test_other_signals_are_no_tag();
     test_crc_covers_identification_code();

@@ -154,6 +154,8 @@ static bool fdxb_frame_data(uint64_t raw_hi, uint64_t raw_lo, uint8_t *data) {
 #define FDXB_FOLD_BLOCK (64)
 // The most blocks taken from one call.
 #define FDXB_FOLD_BLOCKS (32)
+// The most that the limit for a disturbed block is above the spread of a quiet one.
+#define FDXB_FOLD_SPREAD (2000)
 // Carrier cycles in a cell, and cells in a bit.
 #define FDXB_FOLD_CELL (4)
 #define FDXB_FOLD_BIT (8)
@@ -231,8 +233,12 @@ void fdxb_fold_add(fdxb_fold *fold, const int16_t *samples, uint16_t length, uin
     // A block is left out if the spread of its samples, highest less lowest,
     // is above twice that of a quiet block: the spread that a quarter of the
     // blocks stay under. A strong tag makes that spread larger, and the limit
-    // with it.
+    // with it. Twice the spread of a very strong tag is more than the ADC can
+    // give, so the limit is at most FDXB_FOLD_SPREAD above that spread.
     uint32_t limit = 2 * (uint32_t)sorted[blocks / 4];
+    if (limit > (uint32_t)sorted[blocks / 4] + FDXB_FOLD_SPREAD) {
+        limit = (uint32_t)sorted[blocks / 4] + FDXB_FOLD_SPREAD;
+    }
 
     for (uint8_t block = 0; block < blocks; block++) {
         if (spread[block] > limit) {
